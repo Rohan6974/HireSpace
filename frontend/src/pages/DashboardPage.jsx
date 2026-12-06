@@ -14,7 +14,12 @@ function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useUser();
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [roomConfig, setRoomConfig] = useState({ problem: "", difficulty: "" });
+  const [roomConfig, setRoomConfig] = useState({
+    problem: "",
+    difficulty: "",
+    selectedUsers: [],
+    participantEmails: [],
+  });
 
   const createSessionMutation = useCreateSession();
 
@@ -28,10 +33,18 @@ function DashboardPage() {
       {
         problem: roomConfig.problem,
         difficulty: roomConfig.difficulty.toLowerCase(),
+        participantIds: (roomConfig.selectedUsers || []).map((u) => u._id),
+        participantEmails: roomConfig.participantEmails || [],
       },
       {
         onSuccess: (data) => {
           setShowCreateModal(false);
+          setRoomConfig({
+            problem: "",
+            difficulty: "",
+            selectedUsers: [],
+            participantEmails: [],
+          });
           navigate(`/session/${data.session._id}`);
         },
       }
@@ -42,9 +55,17 @@ function DashboardPage() {
   const recentSessions = recentSessionsData?.sessions || [];
 
   const isUserInSession = (session) => {
-    if (!user.id) return false;
+    if (!user?.id) return false;
 
-    return session.host?.clerkId === user.id || session.participant?.clerkId === user.id;
+    const userEmail = user.primaryEmailAddress?.emailAddress?.toLowerCase().trim();
+    const isInvited = userEmail && session.invitedEmails?.includes(userEmail);
+
+    return (
+      session.host?.clerkId === user.id ||
+      session.participant?.clerkId === user.id ||
+      session.participants?.some((p) => p.clerkId === user.id) ||
+      Boolean(isInvited)
+    );
   };
 
   return (

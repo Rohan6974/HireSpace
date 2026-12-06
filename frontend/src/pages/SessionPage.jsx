@@ -1,5 +1,5 @@
 import { useUser } from "@clerk/clerk-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useEndSession, useJoinSession, useSessionById } from "../hooks/useSessions";
 import { PROBLEMS } from "../data/problems";
@@ -7,9 +7,19 @@ import { executeCode } from "../lib/piston";
 import Navbar from "../components/Navbar";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { getDifficultyBadgeClass } from "../lib/utils";
-import { Loader2Icon, LogOutIcon, PhoneOffIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CopyIcon,
+  Loader2Icon,
+  LogOutIcon,
+  PhoneOffIcon,
+  RefreshCwIcon,
+  UserPlusIcon,
+} from "lucide-react";
+import toast from "react-hot-toast";
 import CodeEditorPanel from "../components/CodeEditorPanel";
 import OutputPanel from "../components/OutputPanel";
+import AddParticipantModal from "../components/AddParticipantModal";
 
 import useStreamClient from "../hooks/useStreamClient";
 import { StreamCall, StreamVideo } from "@stream-io/video-react-sdk";
@@ -21,22 +31,26 @@ function SessionPage() {
   const { user } = useUser();
   const [output, setOutput] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
+  const [showAddParticipantModal, setShowAddParticipantModal] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [joinError, setJoinError] = useState(null);
+  const joinAttemptedRef = useRef(false);
 
   const { data: sessionData, isLoading: loadingSession, refetch } = useSessionById(id);
 
-  const joinSessionMutation = useJoinSession();
+  const { mutate: joinSession, isPending: isJoiningSession } = useJoinSession();
   const endSessionMutation = useEndSession();
 
   const session = sessionData?.session;
-  const isHost = session?.host?.clerkId === user?.id;
-  const isParticipant = session?.participant?.clerkId === user?.id;
-
-  const { call, channel, chatClient, isInitializingCall, streamClient } = useStreamClient(
-    session,
-    loadingSession,
-    isHost,
-    isParticipant
+  const isHost = Boolean(user?.id && session?.host?.clerkId === user.id);
+  const isParticipant = Boolean(
+    user?.id &&
+      (session?.participant?.clerkId === user.id ||
+        session?.participants?.some((p) => p.clerkId === user.id))
   );
+
+  const { call, channel, chatClient, isInitializingCall, streamClient, callError, retryCall } =
+    useStreamClient(session, loadingSession, isHost, isParticipant, joinError);
 
   // find the problem data based on session problem title
   const problemData = session?.problem
@@ -46,15 +60,33 @@ function SessionPage() {
   const [selectedLanguage, setSelectedLanguage] = useState("javascript");
   const [code, setCode] = useState(problemData?.starterCode?.[selectedLanguage] || "");
 
+  // Reset join guard when navigating to a different session
+  useEffect(() => {
+    joinAttemptedRef.current = false;
+    setJoinError(null);
+  }, [id]);
+
   // auto-join session if user is not already a participant and not the host
   useEffect(() => {
     if (!session || !user || loadingSession) return;
-    if (isHost || isParticipant) return;
+    if (session.status === "completed") return;
+    if (isHost || isParticipant) {
+      setJoinError(null);
+      return;
+    }
+    if (joinAttemptedRef.current || isJoiningSession) return;
 
-    joinSessionMutation.mutate(id, { onSuccess: refetch });
-
-    // remove the joinSessionMutation, refetch from dependencies to avoid infinite loop
-  }, [session, user, loadingSession, isHost, isParticipant, id]);
+    joinAttemptedRef.current = true;
+    joinSession(id, {
+      onSuccess: () => {
+        setJoinError(null);
+        refetch();
+      },
+      onError: (error) => {
+        setJoinError(error.response?.data?.message || "Unable to join this session");
+      },
+    });
+  }, [session, user, loadingSession, isHost, isParticipant, id, isJoiningSession, joinSession, refetch]);
 
   // redirect the "participant" when session ends
   useEffect(() => {
@@ -95,6 +127,39 @@ function SessionPage() {
     }
   };
 
+  const handleCopyInviteLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/session/${id}`);
+      setCopiedLink(true);
+      toast.success("Meeting link copied!");
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      toast.error("Failed to copy link");
+    }
+  };
+
+  const handleRetryJoin = () => {
+    setJoinError(null);
+    joinAttemptedRef.current = false;
+    if (isHost || isParticipant) {
+      retryCall();
+    } else {
+      joinAttemptedRef.current = true;
+      joinSession(id, {
+        onSuccess: () => {
+          setJoinError(null);
+          refetch();
+        },
+        onError: (error) => {
+          setJoinError(error.response?.data?.message || "Unable to join this session");
+        },
+      });
+    }
+  };
+
+  const participantCount =
+    1 + (session?.participants?.length || (session?.participant ? 1 : 0));
+
   return (
     <div className="h-screen bg-base-100 flex flex-col">
       <Navbar />
@@ -109,7 +174,7 @@ function SessionPage() {
                 <div className="h-full overflow-y-auto bg-base-200">
                   {/* HEADER SECTION */}
                   <div className="p-6 bg-base-100 border-b border-base-300">
-                    <div className="flex items-start justify-between mb-3">
+                    <div className="flex items-start justify-between gap-4 mb-3">
                       <div>
                         <h1 className="text-3xl font-bold text-base-content">
                           {session?.problem || "Loading..."}
@@ -118,33 +183,56 @@ function SessionPage() {
                           <p className="text-base-content/60 mt-1">{problemData.category}</p>
                         )}
                         <p className="text-base-content/60 mt-2">
-                          Host: {session?.host?.name || "Loading..."} •{" "}
-                          {session?.participant ? 2 : 1}/2 participants
+                          Host: {session?.host?.name || "Loading..."} • {participantCount}{" "}
+                          {participantCount === 1 ? "participant" : "participants"}
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <span
                           className={`badge badge-lg ${getDifficultyBadgeClass(
                             session?.difficulty
                           )}`}
                         >
-                          {session?.difficulty.slice(0, 1).toUpperCase() +
-                            session?.difficulty.slice(1) || "Easy"}
+                          {session?.difficulty
+                            ? session.difficulty.slice(0, 1).toUpperCase() +
+                              session.difficulty.slice(1)
+                            : "Easy"}
                         </span>
                         {isHost && session?.status === "active" && (
-                          <button
-                            onClick={handleEndSession}
-                            disabled={endSessionMutation.isPending}
-                            className="btn btn-error btn-sm gap-2"
-                          >
-                            {endSessionMutation.isPending ? (
-                              <Loader2Icon className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <LogOutIcon className="w-4 h-4" />
-                            )}
-                            End Session
-                          </button>
+                          <>
+                            <button
+                              onClick={handleCopyInviteLink}
+                              className="btn btn-outline btn-sm gap-1.5"
+                              title="Copy meeting invite link"
+                            >
+                              {copiedLink ? (
+                                <CheckIcon className="w-4 h-4 text-success" />
+                              ) : (
+                                <CopyIcon className="w-4 h-4" />
+                              )}
+                              {copiedLink ? "Copied" : "Invite Link"}
+                            </button>
+                            <button
+                              onClick={() => setShowAddParticipantModal(true)}
+                              className="btn btn-primary btn-sm gap-1.5"
+                            >
+                              <UserPlusIcon className="w-4 h-4" />
+                              Add Participant
+                            </button>
+                            <button
+                              onClick={handleEndSession}
+                              disabled={endSessionMutation.isPending}
+                              className="btn btn-error btn-sm gap-2"
+                            >
+                              {endSessionMutation.isPending ? (
+                                <Loader2Icon className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <LogOutIcon className="w-4 h-4" />
+                              )}
+                              End Session
+                            </button>
+                          </>
                         )}
                         {session?.status === "completed" && (
                           <span className="badge badge-ghost badge-lg">Completed</span>
@@ -264,7 +352,7 @@ function SessionPage() {
                     <p className="text-lg">Connecting to video call...</p>
                   </div>
                 </div>
-              ) : !streamClient || !call ? (
+              ) : !streamClient || !call || joinError || callError ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="card bg-base-100 shadow-xl max-w-md">
                     <div className="card-body items-center text-center">
@@ -272,7 +360,21 @@ function SessionPage() {
                         <PhoneOffIcon className="w-12 h-12 text-error" />
                       </div>
                       <h2 className="card-title text-2xl">Connection Failed</h2>
-                      <p className="text-base-content/70">Unable to connect to the video call</p>
+                      <p className="text-base-content/70">
+                        {joinError || callError || "Unable to connect to the video call"}
+                      </p>
+                      <div className="card-actions mt-4">
+                        <button onClick={handleRetryJoin} className="btn btn-primary btn-sm gap-2">
+                          <RefreshCwIcon className="w-4 h-4" />
+                          Retry
+                        </button>
+                        <button
+                          onClick={() => navigate("/dashboard")}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          Back to Dashboard
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -289,6 +391,12 @@ function SessionPage() {
           </Panel>
         </PanelGroup>
       </div>
+
+      <AddParticipantModal
+        isOpen={showAddParticipantModal}
+        onClose={() => setShowAddParticipantModal(false)}
+        session={session}
+      />
     </div>
   );
 }

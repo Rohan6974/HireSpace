@@ -32,4 +32,31 @@ export const sessionApi = {
     const response = await axiosInstance.get(`/chat/token`);
     return response.data;
   },
+
+  searchUsers: async (search = "") => {
+    const response = await axiosInstance.get(`/sessions/users`, {
+      params: { search },
+    });
+    return response.data;
+  },
+
+  addParticipant: async ({ id, userId, email }) => {
+    const response = await axiosInstance.post(`/sessions/${id}/participants`, {
+      userId,
+      email,
+    });
+    return response.data;
+  },
+
+  removeParticipant: async ({ id, participantId }) => {
+    const response = await axiosInstance.delete(`/sessions/${id}/participants/${participantId}`);
+    return response.data;
+  },
+
+  removeInvite: async ({ id, email }) => {
+    const response = await axiosInstance.delete(`/sessions/${id}/invites`, {
+      data: { email },
+    });
+    return response.data;
+  },
 };

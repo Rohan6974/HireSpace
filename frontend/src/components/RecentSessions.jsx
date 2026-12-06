@@ -70,8 +70,8 @@ function RecentSessions({ sessions, isLoading }) {
                     <div className="flex items-center gap-2">
                       <Users className="w-4 h-4" />
                       <span>
-                        {session.participant ? "2" : "1"} participant
-                        {session.participant ? "s" : ""}
+                        {1 + (session.participants?.length || (session.participant ? 1 : 0))}{" "}
+                        participants
                       </span>
                     </div>
                   </div>
