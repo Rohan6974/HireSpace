@@ -1,7 +1,14 @@
-import { chatClient } from "../lib/stream.js";
+import { chatClient, upsertStreamUser } from "../lib/stream.js";
 
 export async function getStreamToken(req, res) {
   try {
+    // ensure user exists in Stream Chat & Video before generating token
+    await upsertStreamUser({
+      id: req.user.clerkId,
+      name: req.user.name,
+      image: req.user.profileImage || "",
+    });
+
     // use clerkId for Stream (not mongodb _id)=> it should match the id we have in the stream dashboard
     const token = chatClient.createToken(req.user.clerkId);
 
@@ -9,7 +16,7 @@ export async function getStreamToken(req, res) {
       token,
       userId: req.user.clerkId,
       userName: req.user.name,
-      userImage: req.user.image,
+      userImage: req.user.profileImage || "",
     });
   } catch (error) {
     console.log("Error in getStreamToken controller:", error.message);

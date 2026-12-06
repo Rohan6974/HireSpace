@@ -14,8 +14,17 @@ export const streamClient = new StreamClient(apiKey, apiSecret); // will be used
 
 export const upsertStreamUser = async (userData) => {
   try {
-    await chatClient.upsertUser(userData);
-    console.log("Stream user upserted successfully:", userData);
+    const normalizedUser = {
+      id: userData.id.toString(),
+      name: userData.name || "User",
+      image: userData.image || "",
+    };
+
+    await Promise.all([
+      chatClient.upsertUser(normalizedUser),
+      streamClient.upsertUsers([normalizedUser]),
+    ]);
+    console.log("Stream user upserted successfully:", normalizedUser.id);
   } catch (error) {
     console.error("Error upserting Stream user:", error);
   }

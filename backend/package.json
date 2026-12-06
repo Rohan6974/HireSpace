@@ -19,8 +19,7 @@
     "express": "^4.21.2",
     "inngest": "^3.45.1",
     "mongoose": "^8.19.3",
-    "stream-chat": "^9.25.0",
-    "talent-iq": "file:.."
+    "stream-chat": "^9.25.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"
